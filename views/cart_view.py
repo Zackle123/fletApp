@@ -16,7 +16,7 @@ def buy_items():
         conn.commit()
         global_state.handle_empty_cart()
 
-# ➜ Ucitavanje svih artikala iz baze za ID-jeve u cart-u
+# ➜ Ucitavanje svih artikala iz baze za ID-jeve u cart-u + qty po stavci
 def get_all_cart_items():
     ids = global_state.get_cart_ids()  # lista ID-jeva
     if not ids:
@@ -29,10 +29,10 @@ def get_all_cart_items():
         cursor.execute(query, ids)
         rows = cursor.fetchall()
         phones = [dict(r) for r in rows]
-        # dopuni kolicinu iz cart-a
-        cart_map = global_state.get_cart_map()
+        cart_map = global_state.get_cart_map()  # {id: qty}
         for p in phones:
-            p["qty"] = cart_map.get(p["id"], 0)
+            p["qty"] = cart_map.get(p["id"], 0)          # koliko u korpi
+            p["stock"] = int(p.get("quantity") or 0)      # stanje u bazi
         return phones
 
 def cart_screen(page: ft.Page):
@@ -44,7 +44,6 @@ def cart_screen(page: ft.Page):
     subtotal_text = ft.Text("$0.00", size=16, weight=ft.FontWeight.W_700, color=ft.colors.WHITE)
 
     def compute_and_render(cart_items):
-        # subtotal
         subtotal = sum(p["price"] * p.get("qty", 1) for p in cart_items)
         subtotal_text.value = f"${subtotal:.2f}"
 
@@ -80,12 +79,45 @@ def cart_screen(page: ft.Page):
         )
 
     def row_controls(phone):
-        # qty kontrole
-        qty_txt = ft.Text(str(phone["qty"]), size=14, weight=ft.FontWeight.W_600, color=ft.colors.GREY_200)
+        qty = int(phone.get("qty", 0))
+        stock = int(phone.get("stock", 0))
 
+        qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.W_600, color=ft.colors.GREY_200)
+        item_total = ft.Text(f"${phone['price'] * qty:.2f}", weight=ft.FontWeight.BOLD, color=ft.colors.GREEN_400, size=14)
+
+        # inc/dec handleri sa LIMITOM
         def inc(_):
+            current_qty = global_state.get_cart_map().get(phone["id"], 0)
+
+            # Ako bi povećanje prešlo stock → RED SnackBar
+            if current_qty >= stock:
+                page.overlay.append(
+                    ft.SnackBar(
+                        ft.Text("You’ve reached the available stock for this item"),
+                        bgcolor=ft.colors.RED_400,
+                        duration=2000,
+                        open=True,
+                    )
+                )
+                page.update()
+                return
+
+            # Dodaj 1 komad
             global_state.add_to_cart(phone["id"])
-            on_load()
+            new_qty = current_qty + 1
+
+            # Ako smo upravo dosegli limit → AMBER SnackBar (informativno)
+            if new_qty == stock:
+                page.overlay.append(
+                    ft.SnackBar(
+                        ft.Text("You’ve reached the maximum quantity for this item"),
+                        bgcolor=ft.colors.AMBER_400,
+                        duration=2000,
+                        open=True,
+                    )
+                )
+
+            on_load()  # re-render + disable "+" ako je doseglo limit
 
         def dec(_):
             global_state.remove_one_from_cart(phone["id"])
@@ -95,7 +127,21 @@ def cart_screen(page: ft.Page):
             global_state.remove_item(phone["id"])
             on_load()
 
-        item_total = ft.Text(f"${phone['price'] * phone['qty']:.2f}", weight=ft.FontWeight.BOLD, color=ft.colors.GREEN_400, size=14)
+        # Plus dugme je disabled ako je qty već = stock
+        inc_btn = ft.IconButton(
+            ft.icons.ADD_CIRCLE_OUTLINE,
+            icon_color=ft.colors.GREY_400,
+            on_click=inc,
+            tooltip="Increase",
+            disabled=(qty >= stock),
+        )
+        dec_btn = ft.IconButton(
+            ft.icons.REMOVE_CIRCLE_OUTLINE,
+            icon_color=ft.colors.GREY_400,
+            on_click=dec,
+            tooltip="Decrease",
+            disabled=(qty <= 0),
+        )
 
         row = ft.Container(
             content=ft.Row(
@@ -109,8 +155,22 @@ def cart_screen(page: ft.Page):
                     ),
                     ft.Column(
                         [
-                            ft.Text(phone['name'], weight=ft.FontWeight.W_600, size=15, color=ft.colors.WHITE, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                            ft.Text(phone["brand"], color=ft.colors.GREY_500, size=12, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                            ft.Text(
+                                phone['name'],
+                                weight=ft.FontWeight.W_600,
+                                size=15,
+                                color=ft.colors.WHITE,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS
+                            ),
+                            # Uklonjen tekst "Stock: ..."
+                            ft.Text(
+                                phone["brand"],
+                                color=ft.colors.GREY_500,
+                                size=12,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS
+                            ),
                         ],
                         spacing=2,
                         expand=True,
@@ -118,9 +178,9 @@ def cart_screen(page: ft.Page):
                     # Qty controls
                     ft.Row(
                         [
-                            ft.IconButton(ft.icons.REMOVE_CIRCLE_OUTLINE, icon_color=ft.colors.GREY_400, on_click=dec, tooltip="Decrease"),
+                            dec_btn,
                             qty_txt,
-                            ft.IconButton(ft.icons.ADD_CIRCLE_OUTLINE, icon_color=ft.colors.GREY_400, on_click=inc, tooltip="Increase"),
+                            inc_btn,
                         ],
                         spacing=4,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -168,6 +228,21 @@ def cart_screen(page: ft.Page):
         page.update()
 
     def handle_buy(_):
+        # finalna verifikacija pre kupovine: niko ne prelazi stock
+        cart_items = get_all_cart_items()
+        exceeded = [p for p in cart_items if p["qty"] > p["stock"]]
+        if exceeded:
+            page.overlay.append(
+                ft.SnackBar(
+                    ft.Text("Some items exceed available stock. Please adjust quantities."),
+                    bgcolor=ft.colors.RED_400,
+                    duration=2500,
+                    open=True,
+                )
+            )
+            page.update()
+            return
+
         buy_items()
         page.snack_bar = ft.SnackBar(ft.Text("Product/s bought successfully"))
         page.snack_bar.open = True
@@ -180,7 +255,7 @@ def cart_screen(page: ft.Page):
         ft.Container(
             content=ft.Row(
                 [
-                    ft.Text("Total", color=ft.colors.GREY_300, size=14),
+                    ft.Text("Subtotal", color=ft.colors.GREY_300, size=14),
                     ft.Container(expand=True),
                     subtotal_text,
                 ],

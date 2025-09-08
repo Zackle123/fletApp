@@ -10,18 +10,22 @@ def handle_logout(page):
 
 
 def get_all_cart_items():
-    cart_items = global_state.cart
-    with sqlite3.connect('estore.db') as conn:
-        conn.row_factory = sqlite3.Row 
-        cursor = conn.cursor()
-        if cart_items:
-            placeholders = ",".join("?" * len(cart_items))
-            query = f"SELECT * FROM phones WHERE id IN ({placeholders})"
-            cursor.execute(query, cart_items)
-            rows = cursor.fetchall()
-            phones = [dict(row) for row in rows]
-            return phones
+    # sada radimo sa dict {id: qty}
+    ids = global_state.get_cart_ids() if hasattr(global_state, "get_cart_ids") else list(global_state.cart.keys())
+    if not ids:
         return []
+    with sqlite3.connect('estore.db') as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        placeholders = ",".join("?" * len(ids))
+        query = f"SELECT * FROM phones WHERE id IN ({placeholders})"
+        cursor.execute(query, ids)
+        rows = cursor.fetchall()
+        phones = [dict(row) for row in rows]
+        cart_map = global_state.get_cart_map() if hasattr(global_state, "get_cart_map") else global_state.cart
+        for p in phones:
+            p["qty"] = cart_map.get(p["id"], 0)
+        return phones
 
 
 def profile_screen(page: ft.Page):
@@ -31,6 +35,7 @@ def profile_screen(page: ft.Page):
 
     user = global_state.get_user()
     cart_items = get_all_cart_items()
+    cart_total_count = global_state.cart_count() if hasattr(global_state, "cart_count") else sum(cart_items and [p.get("qty", 1) for p in cart_items] or [0])
 
     if not user:
         return ft.Container(
@@ -51,23 +56,33 @@ def profile_screen(page: ft.Page):
                     spacing=2
                 ),
                 ft.Container(expand=True),
-                # Cart icon → vodi na /cart
+                # Cart icon → vodi na /cart (badge = ukupan broj komada)
                 ft.Container(
-                    content=ft.Row(
-                        [
+                    content=ft.Stack(
+                        controls=[
                             ft.IconButton(
                                 icon=ft.icons.SHOPPING_CART_OUTLINED,
                                 icon_color=ft.colors.GREY_300,
-                                icon_size=20,
+                                icon_size=22,
                                 tooltip="Go to Cart",
                                 on_click=lambda _: page.go("/cart"),
                             ),
-                            ft.Text(str(len(cart_items)), color=ft.colors.GREY_200, size=14),
+                            # badge
+                            ft.Container(
+                                content=ft.Text(str(cart_total_count), size=10, weight=ft.FontWeight.W_700, color=ft.colors.WHITE),
+                                bgcolor=ft.colors.RED_400,
+                                padding=ft.padding.symmetric(4, 2),
+                                border_radius=999,
+                                right=-4,  # pozicija u odnosu na ikonu
+                                top=-4,
+                                alignment=ft.alignment.center,
+                                visible=cart_total_count > 0,
+                            ),
                         ],
-                        spacing=4,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        width=28,
+                        height=28,
                     ),
-                    padding=ft.padding.symmetric(10, 6),
+                    padding=ft.padding.symmetric(8, 8),
                     border=ft.border.all(1, ft.colors.with_opacity(0.08, ft.colors.WHITE)),
                     border_radius=999,
                     bgcolor=ft.colors.with_opacity(0.06, ft.colors.WHITE),
@@ -120,6 +135,8 @@ def profile_screen(page: ft.Page):
     if cart_items:
         phones_col = ft.Column(spacing=12)
         for phone in cart_items:
+            qty = phone.get("qty", 1)
+            item_total = phone["price"] * qty
             phones_col.controls.append(
                 ft.Container(
                     content=ft.Row(
@@ -144,8 +161,17 @@ def profile_screen(page: ft.Page):
                                 spacing=4,
                                 expand=True,
                             ),
+                            # Qty chip
                             ft.Container(
-                                content=ft.Text(f"${phone['price']}.00", weight=ft.FontWeight.BOLD, color=ft.colors.GREEN_400, size=14),
+                                content=ft.Text(f"Qty: {qty}", color=ft.colors.GREY_200, size=12, weight=ft.FontWeight.W_600),
+                                padding=ft.padding.symmetric(8, 4),
+                                border=ft.border.all(1, ft.colors.with_opacity(0.08, ft.colors.WHITE)),
+                                border_radius=999,
+                                bgcolor=ft.colors.with_opacity(0.06, ft.colors.WHITE),
+                            ),
+                            # Total per item
+                            ft.Container(
+                                content=ft.Text(f"${item_total:.2f}", weight=ft.FontWeight.BOLD, color=ft.colors.GREEN_400, size=14),
                                 padding=ft.padding.symmetric(10, 6),
                                 border=ft.border.all(1, ft.colors.with_opacity(0.08, ft.colors.WHITE)),
                                 border_radius=999,

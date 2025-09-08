@@ -43,7 +43,7 @@ def home_screen(page: ft.Page):
         on_load()
         page.update()
     
-    # --- Title (bez promene logike) ---
+    # --- Title ---
     title = ft.Container(
         ft.Text(
             "Phones Store",
@@ -57,41 +57,25 @@ def home_screen(page: ft.Page):
         padding=ft.padding.symmetric(0, 4),
     )
 
-    # --- Search bar (isti handler, samo stil) ---
+    # --- Search bar ---
+    search_field = ft.TextField(
+        hint_text="Pretraži (naziv ili brend)",
+        prefix_icon=ft.icons.SEARCH,
+        border_radius=999,
+        height=48,
+        width=420,
+        dense=True,
+        filled=True,
+        bgcolor=ft.colors.with_opacity(0.06, ft.colors.GREY_900),
+        border_color=ft.colors.TRANSPARENT,
+        cursor_color=ft.colors.BLUE_600,
+        on_submit=lambda _: handle_search(),
+    )
     search_bar = ft.Container(
-        content=ft.TextField(
-            hint_text="Pretraži (naziv ili brend)",
-            prefix_icon=ft.icons.SEARCH,
-            border_radius=999,  # “pill”
-            height=48,
-            width=420,
-            dense=True,
-            filled=True,
-            bgcolor=ft.colors.with_opacity(0.06, ft.colors.GREY_900),
-            border_color=ft.colors.TRANSPARENT,
-            cursor_color=ft.colors.BLUE_600,
-            on_submit=lambda _: handle_search(),
-        ),
+        content=search_field,
         alignment=ft.alignment.center,
         margin=ft.margin.only(top=8, bottom=4),
         padding=ft.padding.symmetric(16, 0),
-    )
-
-    # --- Bottom nav (isti handleri/rute, samo stil) ---
-    navigation_bar = ft.Container(
-        content=ft.Row(
-            controls=[
-                ft.IconButton(ft.icons.HOME, on_click=lambda _: page.go("/home"), icon_color=ft.colors.BLUE_200),
-                ft.IconButton(ft.icons.PERSON, on_click=lambda _: page.go("/profile"), icon_color=ft.colors.BLUE_200),
-                ft.IconButton(ft.icons.SHOPPING_CART, on_click=lambda _: page.go("/cart"), icon_color=ft.colors.BLUE_200),
-            ],
-            alignment=ft.MainAxisAlignment.SPACE_AROUND,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        padding=ft.padding.only(left=8, right=8, top=6, bottom=10),
-        bgcolor=ft.colors.TRANSPARENT,   # 👈 potpuno providno
-        border=None,                     # 👈 bez gornje linije
-        shadow=None,                     # 👈 bez senke
     )
 
     # --- Grid ---
@@ -113,23 +97,22 @@ def home_screen(page: ft.Page):
                 f"QTY: {qty}",
                 size=11,
                 weight=ft.FontWeight.BOLD,
-                color=ft.colors.GREY_200 if qty > 0 else ft.colors.GREY_400,  # svetlija boja
+                color=ft.colors.GREY_200 if qty > 0 else ft.colors.GREY_400,
             ),
             padding=ft.padding.symmetric(8, 4),
             border_radius=999,
             bgcolor=ft.colors.with_opacity(0.15, ft.colors.GREEN_300 if qty > 0 else ft.colors.GREY_700),
         )
 
-    # Helper za jednu karticu (ne menja logiku klika)
+    # Kartica proizvoda
     def phone_card(phone: dict) -> ft.Control:
         price_text = f"${phone['price']}.00"
         return ft.Container(
             content=ft.Column(
                 [
-                    # Slika
                     ft.Container(
                         height=140,
-                        bgcolor="#22252B",  # tamna pozadina za sliku
+                        bgcolor="#22252B",
                         border_radius=12,
                         alignment=ft.alignment.center,
                         content=ft.Image(
@@ -138,7 +121,6 @@ def home_screen(page: ft.Page):
                             fit=ft.ImageFit.CONTAIN,
                         ),
                     ),
-                    # Naziv (truncate na 13)
                     ft.Text(
                         truncate_text(str(phone.get("name", "")), 13),
                         weight=ft.FontWeight.W_700,
@@ -147,7 +129,6 @@ def home_screen(page: ft.Page):
                         overflow=ft.TextOverflow.CLIP,
                         color=ft.colors.WHITE,
                     ),
-                    # Brend (truncate na 13)
                     ft.Text(
                         truncate_text(str(phone.get("brand", "")), 13),
                         color=ft.colors.GREY_400,
@@ -155,7 +136,6 @@ def home_screen(page: ft.Page):
                         max_lines=1,
                         overflow=ft.TextOverflow.CLIP,
                     ),
-                    # Cena + stock
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
@@ -182,9 +162,59 @@ def home_screen(page: ft.Page):
             ),
         )
 
+    # --- Bottom nav sa CART BADGE-om ---
+    # Dinamički broj komada iz global_state
+    cart_total = global_state.cart_count() if hasattr(global_state, "cart_count") else len(global_state.cart)
+    cart_badge_text = ft.Text(str(cart_total), size=10, weight=ft.FontWeight.W_700, color=ft.colors.WHITE)
+
+    cart_icon_with_badge = ft.Stack(
+        controls=[
+            ft.IconButton(
+                ft.icons.SHOPPING_CART,
+                on_click=lambda _: page.go("/cart"),
+                icon_color=ft.colors.BLUE_200,
+                icon_size=24,
+                tooltip="Cart",
+            ),
+            ft.Container(
+                content=cart_badge_text,
+                bgcolor=ft.colors.RED_400,
+                padding=ft.padding.symmetric(4, 2),
+                border_radius=999,
+                right=0,
+                top=0,
+                alignment=ft.alignment.center,
+                visible=cart_total > 0,
+            ),
+        ],
+        width=32,
+        height=32,
+    )
+
+    navigation_bar = ft.Container(
+        content=ft.Row(
+            controls=[
+                ft.IconButton(ft.icons.HOME, on_click=lambda _: page.go("/home"), icon_color=ft.colors.BLUE_200, tooltip="Home"),
+                ft.IconButton(ft.icons.PERSON, on_click=lambda _: page.go("/profile"), icon_color=ft.colors.BLUE_200, tooltip="Profile"),
+                cart_icon_with_badge,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_AROUND,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.padding.only(left=8, right=8, top=6, bottom=10),
+        bgcolor=ft.colors.TRANSPARENT,
+        border=None,
+        shadow=None,
+    )
+
     def on_load():
-        phones = get_phones(search_bar.content.value if isinstance(search_bar.content, ft.TextField) else "")
+        phones = get_phones(search_field.value or "")
         phones_grid.controls = [phone_card(phone) for phone in phones]
+
+        # (opciono) osveži badge kad se vratiš na /home
+        new_total = global_state.cart_count() if hasattr(global_state, "cart_count") else len(global_state.cart)
+        cart_badge_text.value = str(new_total)
+        cart_icon_with_badge.controls[1].visible = new_total > 0
 
     on_load()
 
@@ -197,7 +227,7 @@ def home_screen(page: ft.Page):
                     'Add product',
                     expand=True,
                     on_click=lambda _: page.go('/add_product')
-                ) if global_state.user["is_admin"] else ft.Container(),
+                ) if global_state.user.get("is_admin", False) else ft.Container(),
             ],),
             phones_grid,
             navigation_bar,

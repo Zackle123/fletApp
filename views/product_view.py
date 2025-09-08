@@ -42,7 +42,8 @@ def product_screen(page: ft.Page, product_id: int | None):
         return ReturnContainer(page, [ft.Text("Product not found", color=ft.colors.RED)])
 
     def handle_add_to_cart(_, id):
-        global_state.handle_cart_item(id)
+        # NOVO: dodaje 1 komad (podržava više istih proizvoda u korpi)
+        global_state.add_to_cart(id)
         success_snack = ft.SnackBar(ft.Text("Successfully added to Cart"), duration=2000, open=True)
         page.overlay.append(success_snack)
         page.update()

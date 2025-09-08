@@ -4,33 +4,50 @@ from utils.global_state import global_state
 from components.responsive_container import ResponsiveContainer
 
 # --- Helper za skraćivanje teksta ---
-def truncate_text(text: str, max_len: int = 13) -> str:
+def truncate_text(text, max_len=13):
     if text is None:
         return ""
     return text if len(text) <= max_len else text[:max_len] + "..."
 
-def get_phones(search: str = ''):
+def get_phones(search: str = "", brand: str | None = None):
+    connection = None
     try:
         connection = sqlite3.connect("estore.db")
         connection.row_factory = sqlite3.Row
         cursor = connection.cursor()
-        
+
         query = "SELECT * FROM phones WHERE quantity > 0"
         params = []
 
         if search:
             query += " AND (name LIKE ? OR brand LIKE ?)"
-            search = f"%{search}%"
-            params.extend([search, search])
+            s = f"%{search}%"
+            params.extend([s, s])
+
+        if brand:  # single-select brand filter
+            query += " AND brand = ?"
+            params.append(brand)
 
         cursor.execute(query, params)
-        
         rows = cursor.fetchall()
-        phones = [dict(row) for row in rows]
-        
-        return phones
+        return [dict(row) for row in rows]
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
+        print("[get_phones] DB error:", e)
+        return []
+    finally:
+        if connection:
+            connection.close()
+
+def get_brands():
+    connection = None
+    try:
+        connection = sqlite3.connect("estore.db")
+        cursor = connection.cursor()
+        cursor.execute("SELECT DISTINCT brand FROM phones WHERE quantity > 0 ORDER BY brand")
+        rows = cursor.fetchall()
+        return [r[0] for r in rows if r and r[0]]
+    except sqlite3.Error as e:
+        print("[get_brands] DB error:", e)
         return []
     finally:
         if connection:
@@ -38,11 +55,7 @@ def get_phones(search: str = ''):
 
 def home_screen(page: ft.Page):
     page.scroll = ft.ScrollMode.AUTO
-    
-    def handle_search():
-        on_load()
-        page.update()
-    
+
     # --- Title ---
     title = ft.Container(
         ft.Text(
@@ -57,25 +70,56 @@ def home_screen(page: ft.Page):
         padding=ft.padding.symmetric(0, 4),
     )
 
-    # --- Search bar ---
+    # --- Search field (centar) ---
     search_field = ft.TextField(
         hint_text="Pretraži (naziv ili brend)",
         prefix_icon=ft.icons.SEARCH,
         border_radius=999,
         height=48,
-        width=420,
+        width=320,
         dense=True,
         filled=True,
-        bgcolor=ft.colors.with_opacity(0.06, ft.colors.GREY_900),
-        border_color=ft.colors.TRANSPARENT,
+        bgcolor="#1E2127",         # SOLID (neprovidan)
+        border_color="#2B2F36",
         cursor_color=ft.colors.BLUE_600,
-        on_submit=lambda _: handle_search(),
     )
-    search_bar = ft.Container(
-        content=search_field,
-        alignment=ft.alignment.center,
-        margin=ft.margin.only(top=8, bottom=4),
-        padding=ft.padding.symmetric(16, 0),
+
+    # --- Brand dropdown (ispod search-a, centriran, SOLID) ---
+    brand_dd = ft.Dropdown(
+        label="brands",
+        width=200,
+        dense=True,
+        border_radius=12,
+        bgcolor="#1E2127",         # SOLID (neprovidan)
+        border_color="#2B2F36",
+        hint_text="All brands",
+        value="",                  # "" = all
+        options=[],
+    )
+
+    def render_brand_dropdown():
+        brands = get_brands() or []
+        current = brand_dd.value or ""
+        opts = [ft.dropdown.Option("", "All brands")] + [ft.dropdown.Option(b) for b in brands]
+        brand_dd.options = opts
+        valid_values = {getattr(o, "key", None) if getattr(o, "key", None) is not None else getattr(o, "text", None) for o in opts}
+        brand_dd.value = current if current in valid_values else ""
+
+    # Eventi za filtriranje
+    brand_dd.on_change = lambda _: (on_load(), page.update())
+    search_field.on_submit = lambda _: (on_load(), page.update())
+    # (ako želiš live filtriranje dok kuca)
+    # search_field.on_change = lambda _: (on_load(), page.update())
+
+    # --- KARTICA: search GORE + brands ISPOD, sve centrirano ---
+    search_and_filters = ft.Column(
+        controls=[
+            ft.Container(content=search_field, alignment=ft.alignment.center),
+            ft.Container(content=brand_dd, alignment=ft.alignment.center),
+        ],
+        spacing=10,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        alignment=ft.MainAxisAlignment.CENTER,
     )
 
     # --- Grid ---
@@ -90,8 +134,7 @@ def home_screen(page: ft.Page):
         controls=[],
     )
 
-    # Helper za čip “Na stanju”
-    def stock_chip(qty: int) -> ft.Control:
+    def stock_chip(qty):
         return ft.Container(
             content=ft.Text(
                 f"QTY: {qty}",
@@ -101,11 +144,10 @@ def home_screen(page: ft.Page):
             ),
             padding=ft.padding.symmetric(8, 4),
             border_radius=999,
-            bgcolor=ft.colors.with_opacity(0.15, ft.colors.GREEN_300 if qty > 0 else ft.colors.GREY_700),
+            bgcolor="#2A3B2A" if qty > 0 else "#3A3D41",
         )
 
-    # Kartica proizvoda
-    def phone_card(phone: dict) -> ft.Control:
+    def phone_card(phone):
         price_text = f"${phone['price']}.00"
         return ft.Container(
             content=ft.Column(
@@ -116,7 +158,7 @@ def home_screen(page: ft.Page):
                         border_radius=12,
                         alignment=ft.alignment.center,
                         content=ft.Image(
-                            src=(phone["image"]),
+                            src=phone["image"],
                             height=130,
                             fit=ft.ImageFit.CONTAIN,
                         ),
@@ -139,12 +181,7 @@ def home_screen(page: ft.Page):
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
-                            ft.Text(
-                                price_text,
-                                weight=ft.FontWeight.W_700,
-                                size=15,
-                                color=ft.colors.GREEN_400,
-                            ),
+                            ft.Text(price_text, weight=ft.FontWeight.W_700, size=15, color=ft.colors.GREEN_400),
                             stock_chip(phone["quantity"]),
                         ],
                     ),
@@ -155,15 +192,10 @@ def home_screen(page: ft.Page):
             padding=12,
             border_radius=16,
             bgcolor="#181A1F",
-            shadow=ft.BoxShadow(
-                blur_radius=8,
-                spread_radius=0,
-                color=ft.colors.with_opacity(0.25, ft.colors.BLACK),
-            ),
+            shadow=ft.BoxShadow(blur_radius=8, spread_radius=0, color="#00000055"),
         )
 
     # --- Bottom nav sa CART BADGE-om ---
-    # Dinamički broj komada iz global_state
     cart_total = global_state.cart_count() if hasattr(global_state, "cart_count") else len(global_state.cart)
     cart_badge_text = ft.Text(str(cart_total), size=10, weight=ft.FontWeight.W_700, color=ft.colors.WHITE)
 
@@ -181,14 +213,12 @@ def home_screen(page: ft.Page):
                 bgcolor=ft.colors.RED_400,
                 padding=ft.padding.symmetric(4, 2),
                 border_radius=999,
-                right=0,
-                top=0,
+                right=0, top=0,
                 alignment=ft.alignment.center,
                 visible=cart_total > 0,
             ),
         ],
-        width=32,
-        height=32,
+        width=32, height=32,
     )
 
     navigation_bar = ft.Container(
@@ -207,11 +237,13 @@ def home_screen(page: ft.Page):
         shadow=None,
     )
 
+    # --- Data loading & events ---
     def on_load():
-        phones = get_phones(search_field.value or "")
+        render_brand_dropdown()
+        selected_brand = brand_dd.value if brand_dd.value not in (None, "", "All brands") else None
+        phones = get_phones(search_field.value or "", selected_brand)
         phones_grid.controls = [phone_card(phone) for phone in phones]
 
-        # (opciono) osveži badge kad se vratiš na /home
         new_total = global_state.cart_count() if hasattr(global_state, "cart_count") else len(global_state.cart)
         cart_badge_text.value = str(new_total)
         cart_icon_with_badge.controls[1].visible = new_total > 0
@@ -221,7 +253,7 @@ def home_screen(page: ft.Page):
     return ft.Column(
         controls=[
             title,
-            search_bar,
+            search_and_filters,  # 👈 search gore + brands ispod, sve centrirano, solid pozadine
             ResponsiveContainer([
                 ft.ElevatedButton(
                     'Add product',
